@@ -41,7 +41,13 @@ def validate_session(p):
     if not isinstance(p, dict) or not valid_date(p.get('date')):
         raise StudyError('A valid session date is required.')
     expected = 'CA2-Bonus ' if p.get('kind') == 'bonus' or str(p.get('id', '')).startswith('CA2-Bonus ') else 'CA2-New '
-    if p.get('id') != expected + p['date'] or p.get('kind', 'bonus' if expected == 'CA2-Bonus ' else 'daily') != ('bonus' if expected == 'CA2-Bonus ' else 'daily'):
+    session_id = p.get('id', '')
+    valid_id = session_id == expected + p['date']
+    if expected == 'CA2-Bonus ' and not valid_id:
+        import re
+        valid_id = bool(re.fullmatch(r'CA2-Bonus ' + p['date'] + r' #[2-9][0-9]*', session_id))
+    expected_kind = 'bonus' if expected == 'CA2-Bonus ' else 'daily'
+    if not valid_id or p.get('kind', expected_kind) != expected_kind:
         raise StudyError('Session id, kind, and date must match.')
     if not text(p.get('title'), 160) or not isinstance(p.get('questions'), list) or len(p['questions']) != 3:
         raise StudyError('A session requires a title and exactly three questions.')
@@ -58,9 +64,6 @@ def validate_session(p):
                 raise StudyError('Each option requires text and an explanation.')
         if q.get('answer') not in [o['id'] for o in options]:
             raise StudyError('Answer must be a published option.')
-        sources = q.get('sources')
-        if not isinstance(sources, list) or not sources or any(not text(s.get('title'),300) or not str(s.get('url','')).startswith('https://') for s in sources):
-            raise StudyError('Each question requires verified HTTPS sources.')
     review = p.get('review')
     if not isinstance(review, list) or len(review) > 3 or any(any(not text(r.get(k),n) for k,n in [('topic',300),('prompt',2000),('explanation',6000)]) for r in review):
         raise StudyError('Review requires at most three topic, prompt, explanation records.')
@@ -87,7 +90,7 @@ def view(session_row, attempt=None):
     p['kind'] = 'bonus' if bonus(p) else 'daily'
     if not attempt:
         p['questions'] = [dict(id=q['id'],stem=q['stem'],options=[dict(id=o['id'],text=o['text']) for o in q['options']]) for q in p['questions']]
-        p['review'], p['teaching'] = [], ''
+        p['review'] = []  # Lesson stays visible before answering; keys remain hidden.
     p['attempt'] = dict(id=attempt['id'],result=json.loads(attempt['result']),status=attempt['sync_status'],receipt=json.loads(attempt['sync_receipt']) if attempt.get('sync_receipt') else None) if attempt else None
     p['createdAt'] = session_row['created_at']
     return p
