@@ -101,7 +101,10 @@ async def draft_session(context: dict, *, kind: str = "daily", model: str | None
     rejected_topics = set()
     feedback = ""
     logger = logging.getLogger("ite.generation")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=10.0)) as client:
+    # Allow the higher-reasoning model enough time to finish a valid response.
+    # Each generation remains bounded to at most three drafts.
+    request_timeout = 85.0 if (model or QUESTION_MODEL).startswith('gpt-6') else 35.0
+    async with httpx.AsyncClient(timeout=httpx.Timeout(request_timeout, connect=10.0)) as client:
         for attempt in range(3):
             draft = None
             correction = ""
