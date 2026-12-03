@@ -86,27 +86,38 @@ def create_app(store=None, token=None, now=None):
         log.warning('Daily PubMed-verified ITE article saved: date=%s, duplicate=%s', today, result.get('duplicate'))
 
     async def generation_loop():
-        # One scheduled attempt per calendar day at 6 AM America/New_York.
-        # On startup after 6 AM, perform one catch-up attempt if today's session is missing.
+        # First daily generation at 6 AM ET; one recovery window at 7 AM.
+        # Both checks reuse existing unanswered sets and never overwrite answers.
+        # Maximum two scheduled attempts per calendar day, with each authoring
+        # attempt already limited to three model drafts.
         from datetime import timedelta
-        last_attempt_date = None
+        checked = set()
         while True:
             local = datetime.now(ZoneInfo('America/New_York'))
-            if local.hour >= 6 and last_attempt_date != local.date():
-                last_attempt_date = local.date()
+            today = local.date().isoformat()
+            slot = 7 if local.hour >= 7 else 6 if local.hour >= 6 else None
+            if slot is not None and (today, slot) not in checked:
+                checked.add((today, slot))
+                checked = {x for x in checked if x[0] >= today}
                 try:
                     await publish_daily_if_missing()
                 except Exception:
-                    log.exception('Daily ITE OpenAI generation failed; no automatic retry today')
+                    log.exception('Daily ITE generation failed at %s AM ET; recovery slot is 7 AM', slot)
+                # Article generation stays a separate independent daily feature.
+                # At 7 AM only catch up on a missing article, otherwise zero cost.
                 try:
                     await publish_daily_article_if_missing()
                 except Exception:
-                    log.exception('Daily must-read article selection failed; no automatic retry today')
+                    log.exception('Daily high-yield article selection failed at %s AM ET', slot)
             local = datetime.now(ZoneInfo('America/New_York'))
-            next_run = local.replace(hour=6,minute=0,second=0,microsecond=0)
-            if next_run <= local:
+            next_run = local.replace(hour=6, minute=0, second=0, microsecond=0)
+            if local.hour < 6:
+                pass
+            elif local.hour < 7:
+                next_run = local.replace(hour=7, minute=0, second=0, microsecond=0)
+            else:
                 next_run += timedelta(days=1)
-            await asyncio.sleep(max(1,(next_run-local).total_seconds()))
+            await asyncio.sleep(max(1, (next_run - local).total_seconds()))
 
     @app.on_event('startup')
     async def start_generation():
